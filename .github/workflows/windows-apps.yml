@@ -1,0 +1,52 @@
+name: Windows installed apps list
+on:
+  workflow_dispatch:
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: List installed applications
+        shell: pwsh
+        run: |
+          $out = [System.Collections.Generic.List[string]]::new()
+          function Add-Line($s) { $out.Add([string]$s) }
+
+          Add-Line '=== INSTALLED PROGRAMS (registry) ==='
+          $paths = @(
+            'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
+          )
+          $apps = Get-ItemProperty $paths -ErrorAction SilentlyContinue |
+            Where-Object { $_.DisplayName } |
+            Select-Object DisplayName, DisplayVersion -Unique |
+            Sort-Object DisplayName
+          foreach ($a in $apps) { Add-Line "$($a.DisplayName)  [$($a.DisplayVersion)]" }
+          Add-Line "TOTAL registry programs: $($apps.Count)"
+
+          Add-Line ''
+          Add-Line '=== START MENU APPS ==='
+          Get-StartApps | Sort-Object Name | ForEach-Object { Add-Line $_.Name }
+
+          Add-Line ''
+          Add-Line '=== PROGRAM FILES FOLDERS ==='
+          Get-ChildItem 'C:\Program Files' -Directory | Sort-Object Name | ForEach-Object { Add-Line $_.Name }
+          Add-Line '--- Program Files (x86) ---'
+          Get-ChildItem 'C:\Program Files (x86)' -Directory | Sort-Object Name | ForEach-Object { Add-Line $_.Name }
+
+          Add-Line ''
+          Add-Line '=== CLI TOOLS ON PATH ==='
+          foreach ($t in 'python','pip','node','npm','dotnet','git','gh','java','javac','mvn','gradle','go','rustc','cargo','ruby','php','pwsh','powershell','docker','kubectl','az','aws','gcloud','terraform','choco','winget','curl','wget','jq','ffmpeg','7z','code','msbuild','cmake','ninja','gcc','g++','clang','sqlite3','mysql','psql','mongosh','redis-cli') {
+            $cmd = Get-Command $t -ErrorAction SilentlyContinue
+            if ($cmd) { Add-Line "$t : $($cmd.Source)" } else { Add-Line "$t : NOT FOUND" }
+          }
+
+          $out | Set-Content apps.txt -Encoding utf8
+          Get-Content apps.txt | Select-Object -First 40
+          "... total lines: $($out.Count)"
+      - name: Upload apps list
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-apps
+          path: apps.txt
