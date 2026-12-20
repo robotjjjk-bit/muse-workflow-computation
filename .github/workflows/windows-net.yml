@@ -28,16 +28,16 @@ jobs:
           }
 
           Add-Line '=== DOWNLOAD tests (verified bytes) ==='
-          foreach ($url in 'https://speed.hetzner.de/100MB.bin','https://proof.ovh.net/files/100Mb.dat','https://speedtest.tele2.net/100MB.zip') {
+          foreach ($url in 'https://proof.ovh.net/files/100Mb.dat','https://proof.ovh.net/files/1Gb.dat') {
             $r = curl.exe -sL -o NUL -w '%{speed_download} %{time_total} %{size_download} %{http_code}' $url
             $p = $r -split ' '
             Add-Line ("{0} -> HTTP {1}, {2:N0} Mbps ({3:N1} MB/s), {4:N1} MB in {5:N2}s" -f $url, $p[3], ([double]$p[0]*8/1e6), ([double]$p[0]/1e6), ([double]$p[2]/1e6), [double]$p[1])
           }
 
-          Add-Line '=== DOWNLOAD 4 parallel x 100MB (Hetzner) ==='
+          Add-Line '=== DOWNLOAD 4 parallel x 100MB (OVH) ==='
           $sw = [System.Diagnostics.Stopwatch]::StartNew()
           $jobs = 1..4 | ForEach-Object {
-            Start-Job -ScriptBlock { curl.exe -sL -o NUL -w '%{size_download}' 'https://speed.hetzner.de/100MB.bin' }
+            Start-Job -ScriptBlock { curl.exe -sL -o NUL -w '%{size_download}' 'https://proof.ovh.net/files/100Mb.dat' }
           }
           $sizes = $jobs | Wait-Job | Receive-Job
           $sw.Stop()
