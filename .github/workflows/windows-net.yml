@@ -1,0 +1,58 @@
+name: Windows network speed check
+on:
+  workflow_dispatch:
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Speed test
+        shell: pwsh
+        run: |
+          $out = [System.Collections.Generic.List[string]]::new()
+          function Add-Line($s) { $out.Add([string]$s); Write-Host $s }
+
+          Add-Line '=== LOCATION (Cloudflare trace) ==='
+          $trace = curl.exe -s https://www.cloudflare.com/cdn-cgi/trace
+          $trace | Where-Object { $_ -match '^(loc|colo|ip)=' } | ForEach-Object { Add-Line $_ }
+
+          Add-Line '=== LATENCY (HTTPS connect, avg of 5) ==='
+          foreach ($hostName in 'speed.cloudflare.com','github.com','www.google.com') {
+            $times = @()
+            1..5 | ForEach-Object {
+              $t = curl.exe -s -o NUL -w '%{time_connect}' "https://$hostName/"
+              $times += [double]$t * 1000
+            }
+            $avg = ($times | Measure-Object -Average).Average
+            Add-Line ("{0}: {1:N1} ms avg connect" -f $hostName, $avg)
+          }
+
+          Add-Line '=== DOWNLOAD single stream 200 MB (Cloudflare) ==='
+          $r = curl.exe -s -o NUL -w '%{speed_download} %{time_total} %{size_download}' 'https://speed.cloudflare.com/__down?bytes=200000000'
+          $p = $r -split ' '
+          Add-Line ("Download: {0:N0} Mbps ({1:N1} MB/s), {2:N2}s for {3:N0} MB" -f ([double]$p[0]*8/1e6), ([double]$p[0]/1e6), [double]$p[1], ([double]$p[2]/1e6))
+
+          Add-Line '=== DOWNLOAD 4 parallel streams x 100 MB ==='
+          $sw = [System.Diagnostics.Stopwatch]::StartNew()
+          $jobs = 1..4 | ForEach-Object {
+            Start-Job -ScriptBlock { curl.exe -s -o NUL 'https://speed.cloudflare.com/__down?bytes=100000000' }
+          }
+          $jobs | Wait-Job | Out-Null
+          $sw.Stop()
+          Add-Line ("Parallel download total: {0:N0} Mbps ({1:N1} MB/s), 400 MB in {2:N2}s" -f (400e6*8/$sw.Elapsed.TotalSeconds/1e6), (400/$sw.Elapsed.TotalSeconds), $sw.Elapsed.TotalSeconds)
+
+          Add-Line '=== UPLOAD 50 MB (Cloudflare) ==='
+          $buf = New-Object byte[] 50000000
+          [System.Random]::new(7).NextBytes($buf)
+          [System.IO.File]::WriteAllBytes("$PWD\up.bin", $buf)
+          $r = curl.exe -s -o NUL -w '%{speed_upload} %{time_total}' -X POST --data-binary "@$PWD\up.bin" 'https://speed.cloudflare.com/__up'
+          $p = $r -split ' '
+          Add-Line ("Upload: {0:N0} Mbps ({1:N1} MB/s), {2:N2}s for 50 MB" -f ([double]$p[0]*8/1e6), ([double]$p[0]/1e6), [double]$p[1])
+          Remove-Item up.bin -ErrorAction SilentlyContinue
+
+          $out | Set-Content net.txt -Encoding utf8
+      - name: Upload result
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-net
+          path: net.txt
