@@ -7,40 +7,96 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Show Windows desktop and screenshot
+      - name: Show Windows desktop, click OK on winver popup, screenshot
         shell: pwsh
         run: |
           Get-CimInstance Win32_OperatingSystem | Format-List Caption, Version, OSArchitecture
           "hostname=$env:COMPUTERNAME runner=$env:RUNNER_OS arch=$env:RUNNER_ARCH image=$env:ImageOS"
+
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          function Save-Screenshot([string]$Path) {
+            $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
+            $gfx = [System.Drawing.Graphics]::FromImage($bmp)
+            $gfx.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+            $bmp.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png)
+            $gfx.Dispose(); $bmp.Dispose()
+            "saved $Path bytes=$((Get-Item $Path).Length) screen=$($bounds.Width)x$($bounds.Height)"
+          }
+
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          using System.Text;
+          public class WinUi {
+            [DllImport("user32.dll")] public static extern IntPtr FindWindow(string c, string t);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+            [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumProc cb, IntPtr lp);
+            [DllImport("user32.dll")] static extern int GetWindowText(IntPtr h, StringBuilder s, int max);
+            delegate bool EnumProc(IntPtr h, IntPtr lp);
+            public struct RECT { public int Left, Top, Right, Bottom; }
+            public static IntPtr FindChildByText(IntPtr parent, string text) {
+              IntPtr found = IntPtr.Zero;
+              EnumChildWindows(parent, (h, lp) => {
+                var sb = new StringBuilder(256);
+                GetWindowText(h, sb, sb.Capacity);
+                if (sb.ToString() == text) { found = h; return false; }
+                return true;
+              }, IntPtr.Zero);
+              return found;
+            }
+            public static void ClickCenter(IntPtr h) {
+              RECT r; GetWindowRect(h, out r);
+              int x = (r.Left + r.Right) / 2, y = (r.Top + r.Bottom) / 2;
+              SetCursorPos(x, y);
+              System.Threading.Thread.Sleep(400);
+              mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); // left down
+              System.Threading.Thread.Sleep(120);
+              mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero); // left up
+            }
+          }
+          '@
+
           # Visible PowerShell window with system info
           Start-Process powershell.exe -WindowStyle Maximized -ArgumentList '-NoExit','-ExecutionPolicy','Bypass','-File',"$PWD\scripts\proof.ps1"
           Start-Sleep -Seconds 6
-          # winver dialog in foreground: unmistakable Windows proof
+
+          # winver popup in foreground
           Start-Process winver.exe
-          Start-Sleep -Seconds 4
-          # Move winver dialog to the right so PowerShell info stays readable
-          Add-Type @'
-          using System; using System.Runtime.InteropServices;
-          public class WinMove {
-            [DllImport("user32.dll")] public static extern IntPtr FindWindow(string c, string t);
-            [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int ht, bool r);
+          $h = [IntPtr]::Zero
+          for ($i = 0; $i -lt 20 -and $h -eq [IntPtr]::Zero; $i++) {
+            Start-Sleep -Milliseconds 500
+            $h = [WinUi]::FindWindow($null, 'About Windows')
           }
-          '@
-          $h = [WinMove]::FindWindow($null, 'About Windows')
-          if ($h -ne [IntPtr]::Zero) { [WinMove]::MoveWindow($h, 545, 55, 460, 430, $true) | Out-Null }
+          if ($h -eq [IntPtr]::Zero) { throw 'About Windows popup not found' }
+          [WinUi]::SetForegroundWindow($h) | Out-Null
           Start-Sleep -Seconds 2
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(3, 400)
+          Start-Sleep -Seconds 1
+          Save-Screenshot "$PWD\windows-proof-before-ok.png"
+
+          # Click the popup's OK button for real (mouse move + left click)
+          $ok = [WinUi]::FindChildByText($h, 'OK')
+          if ($ok -eq [IntPtr]::Zero) { throw 'OK button not found in About Windows popup' }
+          [WinUi]::SetForegroundWindow($h) | Out-Null
+          Start-Sleep -Milliseconds 500
+          [WinUi]::ClickCenter($ok)
           Start-Sleep -Seconds 2
-          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          "screen=$($bounds.Width)x$($bounds.Height)"
-          $bmp = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
-          $gfx = [System.Drawing.Graphics]::FromImage($bmp)
-          $gfx.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
-          $bmp.Save("$PWD\windows-proof.png", [System.Drawing.Imaging.ImageFormat]::Png)
-          "screenshot_bytes=$((Get-Item windows-proof.png).Length)"
+
+          $still = [WinUi]::FindWindow($null, 'About Windows')
+          if ($still -ne [IntPtr]::Zero) { throw 'About Windows popup still open after clicking OK' }
+          'popup_closed=true'
+
+          [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(3, 400)
+          Start-Sleep -Seconds 1
+          Save-Screenshot "$PWD\windows-proof.png"
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: windows-proof
-          path: windows-proof.png
+          path: |
+            windows-proof.png
+            windows-proof-before-ok.png
