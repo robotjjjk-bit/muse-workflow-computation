@@ -70,11 +70,14 @@ jobs:
           COLLECT_GLOB: ${{ inputs.collect_glob }}
         run: |
           New-Item -ItemType Directory -Force -Path D:\sandbox\result\files | Out-Null
-          Get-ChildItem -Path D:\sandbox\work -Recurse -File -Filter $env:COLLECT_GLOB |
-            ForEach-Object {
-              Copy-Item $_.FullName -Destination D:\sandbox\result\files\ -Force
-              Write-Host "collected $($_.FullName) ($($_.Length) bytes)"
-            }
+          foreach ($pattern in ($env:COLLECT_GLOB -split ';')) {
+            if (-not $pattern.Trim()) { continue }
+            Get-ChildItem -Path D:\sandbox\work -Recurse -File -Filter $pattern.Trim() |
+              ForEach-Object {
+                Copy-Item $_.FullName -Destination D:\sandbox\result\files\ -Force
+                Write-Host "collected $($_.FullName) ($($_.Length) bytes)"
+              }
+          }
 
       - name: Upload result
         if: always()
