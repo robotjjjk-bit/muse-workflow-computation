@@ -1,0 +1,66 @@
+name: Windows specs check
+on:
+  workflow_dispatch:
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Dump runner specs
+        shell: pwsh
+        run: |
+          $out = [System.Collections.Generic.List[string]]::new()
+          function Add-Line($s) { $out.Add([string]$s); Write-Host $s }
+
+          $os = Get-CimInstance Win32_OperatingSystem
+          $cs = Get-CimInstance Win32_ComputerSystem
+          $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+          Add-Line '=== OS ==='
+          Add-Line "OS: $($os.Caption) $($os.Version) build $($os.BuildNumber) $($os.OSArchitecture)"
+          Add-Line "Image: $env:ImageOS  Runner: $env:RUNNER_OS/$env:RUNNER_ARCH  Host: $env:COMPUTERNAME"
+          Add-Line "Manufacturer/Model: $($cs.Manufacturer) / $($cs.Model)"
+          Add-Line '=== CPU ==='
+          Add-Line "CPU: $($cpu.Name.Trim())"
+          Add-Line "Cores: $($cpu.NumberOfCores) physical / $($cpu.NumberOfLogicalProcessors) logical, max clock $($cpu.MaxClockSpeed) MHz"
+          Add-Line '=== RAM ==='
+          Add-Line ("RAM total: {0:N1} GB, free: {1:N1} GB" -f ($cs.TotalPhysicalMemory/1GB), ($os.FreePhysicalMemory*1KB/1GB))
+          Add-Line '=== DISK ==='
+          Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" | ForEach-Object {
+            Add-Line ("Drive {0} total {1:N1} GB, free {2:N1} GB" -f $_.DeviceID, ($_.Size/1GB), ($_.FreeSpace/1GB))
+          }
+          Add-Line '=== GPU / DISPLAY ==='
+          Get-CimInstance Win32_VideoController | ForEach-Object {
+            Add-Line "GPU: $($_.Name), driver $($_.DriverVersion), $($_.CurrentHorizontalResolution)x$($_.CurrentVerticalResolution)"
+          }
+          Add-Line '=== NETWORK ==='
+          Get-NetAdapter -ErrorAction SilentlyContinue | ForEach-Object {
+            Add-Line "NIC: $($_.Name) - $($_.InterfaceDescription), $($_.LinkSpeed), status $($_.Status)"
+          }
+          Add-Line '=== BLUETOOTH ==='
+          $bt = Get-PnpDevice -Class Bluetooth -ErrorAction SilentlyContinue
+          if ($bt) { $bt | ForEach-Object { Add-Line "Bluetooth: $($_.FriendlyName) [$($_.Status)]" } }
+          else { Add-Line 'Bluetooth: NONE (no Bluetooth adapter on this runner)' }
+          Add-Line '=== TOOLS ==='
+          foreach ($t in 'python','node','dotnet','git','java','pwsh','ffmpeg','7z') {
+            $cmd = Get-Command $t -ErrorAction SilentlyContinue
+            if ($cmd) {
+              $v = (& $t --version 2>&1 | Select-Object -First 1)
+              Add-Line "$t : $v"
+            } else { Add-Line "$t : not found" }
+          }
+          Add-Line '=== QUICK CPU BENCH ==='
+          $sw = [System.Diagnostics.Stopwatch]::StartNew()
+          $h = [System.Security.Cryptography.SHA256]::Create()
+          $buf = New-Object byte[] 1048576
+          [System.Random]::new(42).NextBytes($buf)
+          $n = 0
+          while ($sw.Elapsed.TotalSeconds -lt 3) { $null = $h.ComputeHash($buf); $n++ }
+          $sw.Stop()
+          Add-Line ("SHA256 1MB blocks: {0} in {1:N2}s = {2:N0} MB/s single-thread" -f $n, $sw.Elapsed.TotalSeconds, ($n/$sw.Elapsed.TotalSeconds))
+
+          $out | Set-Content specs.txt -Encoding utf8
+      - name: Upload specs
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-specs
+          path: specs.txt
