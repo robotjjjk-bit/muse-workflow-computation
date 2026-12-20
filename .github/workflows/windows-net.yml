@@ -27,19 +27,21 @@ jobs:
             Add-Line ("{0}: {1:N1} ms avg connect" -f $hostName, $avg)
           }
 
-          Add-Line '=== DOWNLOAD single stream 200 MB (Cloudflare) ==='
-          $r = curl.exe -s -o NUL -w '%{speed_download} %{time_total} %{size_download}' 'https://speed.cloudflare.com/__down?bytes=200000000'
+          Add-Line '=== DOWNLOAD single stream 100 MB (Cloudflare) ==='
+          $r = curl.exe -s -o NUL -w '%{speed_download} %{time_total} %{size_download}' 'https://speed.cloudflare.com/__down?bytes=100000000'
           $p = $r -split ' '
           Add-Line ("Download: {0:N0} Mbps ({1:N1} MB/s), {2:N2}s for {3:N0} MB" -f ([double]$p[0]*8/1e6), ([double]$p[0]/1e6), [double]$p[1], ([double]$p[2]/1e6))
 
           Add-Line '=== DOWNLOAD 4 parallel streams x 100 MB ==='
           $sw = [System.Diagnostics.Stopwatch]::StartNew()
           $jobs = 1..4 | ForEach-Object {
-            Start-Job -ScriptBlock { curl.exe -s -o NUL 'https://speed.cloudflare.com/__down?bytes=100000000' }
+            Start-Job -ScriptBlock { curl.exe -s -o NUL -w '%{size_download}' 'https://speed.cloudflare.com/__down?bytes=100000000' }
           }
-          $jobs | Wait-Job | Out-Null
+          $sizes = $jobs | Wait-Job | Receive-Job
+          $totalMB = (($sizes | ForEach-Object { [double]$_ }) | Measure-Object -Sum).Sum / 1e6
+          Add-Line "Parallel bytes actually downloaded: $totalMB MB" 
           $sw.Stop()
-          Add-Line ("Parallel download total: {0:N0} Mbps ({1:N1} MB/s), 400 MB in {2:N2}s" -f (400e6*8/$sw.Elapsed.TotalSeconds/1e6), (400/$sw.Elapsed.TotalSeconds), $sw.Elapsed.TotalSeconds)
+          Add-Line ("Parallel download total: {0:N0} Mbps ({1:N1} MB/s), {2:N0} MB in {3:N2}s" -f ($totalMB*1e6*8/$sw.Elapsed.TotalSeconds/1e6), ($totalMB/$sw.Elapsed.TotalSeconds), $totalMB, $sw.Elapsed.TotalSeconds)
 
           Add-Line '=== UPLOAD 50 MB (Cloudflare) ==='
           $buf = New-Object byte[] 50000000
