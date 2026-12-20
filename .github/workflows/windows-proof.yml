@@ -69,7 +69,8 @@ jobs:
           $h = [IntPtr]::Zero
           for ($i = 0; $i -lt 20 -and $h -eq [IntPtr]::Zero; $i++) {
             Start-Sleep -Milliseconds 500
-            $h = [WinUi]::FindWindow($null, 'About Windows')
+            $proc = Get-Process winver -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($proc) { $h = $proc.MainWindowHandle; "winver pid=$($proc.Id) title='$($proc.MainWindowTitle)' handle=$h" }
           }
           if ($h -eq [IntPtr]::Zero) { throw 'About Windows popup not found' }
           [WinUi]::SetForegroundWindow($h) | Out-Null
@@ -86,8 +87,8 @@ jobs:
           [WinUi]::ClickCenter($ok)
           Start-Sleep -Seconds 2
 
-          $still = [WinUi]::FindWindow($null, 'About Windows')
-          if ($still -ne [IntPtr]::Zero) { throw 'About Windows popup still open after clicking OK' }
+          $still = Get-Process winver -ErrorAction SilentlyContinue
+          if ($still) { throw 'About Windows popup still open after clicking OK' }
           'popup_closed=true'
 
           [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(3, 400)
